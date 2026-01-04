@@ -1,0 +1,8 @@
+ccxt
+pandas
+pandas-ta
+python-dotenv
+openai
+numpy
+colorama
+websockets

@@ -1,0 +1,86 @@
+import pandas as pd
+import pandas_ta as ta
+import json
+
+class FeatureEngineer:
+    def __init__(self):
+        pass
+
+    def add_indicators(self, df):
+        """
+        Add technical indicators to the DataFrame.
+        """
+        if df.empty:
+            return df
+
+        # Ensure we have enough data
+        # RSI
+        df['RSI'] = ta.rsi(df['close'], length=14)
+        
+        # MACD
+        macd = ta.macd(df['close'])
+        df = pd.concat([df, macd], axis=1)
+        
+        # Bollinger Bands
+        bbands = ta.bbands(df['close'])
+        df = pd.concat([df, bbands], axis=1)
+        
+        # ATR
+        df['ATR'] = ta.atr(df['high'], df['low'], df['close'])
+        
+        # SMA / EMA
+        df['SMA_20'] = ta.sma(df['close'], length=20)
+        df['EMA_50'] = ta.ema(df['close'], length=50)
+        
+        return df
+
+    def _serialize_candles(self, df):
+        """
+        Convert DataFrame to JSON-serializable format.
+        Converts pandas Timestamp objects to strings.
+        """
+        candles = df[['timestamp', 'open', 'high', 'low', 'close', 'volume']].copy()
+        candles['timestamp'] = candles['timestamp'].astype(str)
+        return candles.to_dict(orient='records')
+    
+    def format_market_context(self, df, order_book=None, balance=None):
+        """
+        Format the latest market data into a JSON structure for the LLM.
+        """
+        if df.empty:
+            return {}
+
+        latest = df.iloc[-1]
+        
+        # Basic Market Data
+        context = {
+            "timestamp": str(latest['timestamp']),
+            "price": latest['close'],
+            "indicators": {
+                "RSI": round(latest['RSI'], 2) if pd.notna(latest['RSI']) else None,
+                "MACD": round(latest['MACD_12_26_9'], 2) if 'MACD_12_26_9' in latest and pd.notna(latest['MACD_12_26_9']) else None,
+                "ATR": round(latest['ATR'], 2) if pd.notna(latest['ATR']) else None,
+                "SMA_20": round(latest['SMA_20'], 2) if pd.notna(latest['SMA_20']) else None,
+                "EMA_50": round(latest['EMA_50'], 2) if pd.notna(latest['EMA_50']) else None,
+            },
+            "recent_candles": self._serialize_candles(df.tail(5))
+        }
+
+        # Order Book Context (Simplified)
+        if order_book:
+            bids = order_book.get('bids', [])[:3] # Top 3 bids
+            asks = order_book.get('asks', [])[:3] # Top 3 asks
+            context['order_book'] = {
+                "top_bids": bids,
+                "top_asks": asks,
+                "spread": asks[0][0] - bids[0][0] if bids and asks else None
+            }
+
+        # Account Context
+        if balance:
+            usdt_free = balance.get('USDT', {}).get('free', 0)
+            context['account'] = {
+                "USDT_free": usdt_free
+            }
+
+        return context
