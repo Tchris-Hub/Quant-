@@ -1,6 +1,10 @@
 import pandas as pd
 import os
+import warnings
 from datetime import datetime
+
+# Suppress pandas datetime parsing warnings
+warnings.filterwarnings('ignore', category=UserWarning, module='pandas')
 
 class DataStore:
     def __init__(self, data_dir="data"):
@@ -29,18 +33,40 @@ class DataStore:
         else:
             df.to_csv(filename, index=False)
 
-    def load_candles(self, symbol, timeframe, limit=None):
-        """Load candles from CSV."""
+    def load_candles(self, symbol, timeframe, limit=None, start_date=None, end_date=None):
+        """
+        Load candles from CSV with optional filtering and validation.
+        """
         filename = self._get_filename(symbol, timeframe)
         if not os.path.exists(filename):
+            print(f"[DataStore] Warning: File {filename} not found.")
             return pd.DataFrame()
         
         df = pd.read_csv(filename)
-        df['timestamp'] = pd.to_datetime(df['timestamp'], utc=True)
+        df['timestamp'] = pd.to_datetime(df['timestamp'], utc=True, format='ISO8601')
         
-        if limit:
+        # 1. Validation Logic (Data Integrity)
+        if not df.empty:
+            # Check for High >= Low, High >= Open, High >= Close
+            invalid = (df['high'] < df['low']) | (df['high'] < df['open']) | (df['high'] < df['close'])
+            if invalid.any():
+                print(f"[DataStore] Warning: Found {invalid.sum()} invalid OHLCV rows. Cleaning...")
+                df.loc[invalid, 'high'] = df[['open', 'close', 'high']].max(axis=1)
+                df.loc[invalid, 'low'] = df[['open', 'close', 'low']].min(axis=1)
+
+        # 2. Slice by Date
+        if start_date:
+            start_ts = pd.to_datetime(start_date, utc=True)
+            df = df[df['timestamp'] >= start_ts]
+        if end_date:
+            end_ts = pd.to_datetime(end_date, utc=True)
+            df = df[df['timestamp'] <= end_ts]
+        
+        # 3. Limit
+        if limit and not df.empty:
             return df.tail(limit)
-        return df
+            
+        return df.reset_index(drop=True)
 
     def _get_filename(self, symbol, timeframe):
         safe_symbol = symbol.replace('/', '_')

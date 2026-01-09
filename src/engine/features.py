@@ -28,6 +28,15 @@ class FeatureEngineer:
         # ATR
         df['ATR'] = ta.atr(df['high'], df['low'], df['close'])
         
+        # ADX (Trend Strength)
+        try:
+            adx = ta.adx(df['high'], df['low'], df['close'])
+            if adx is not None and not adx.empty:
+                df = pd.concat([df, adx], axis=1)
+                # pandas_ta usually returns ADX_14, DMP_14, DMN_14
+        except Exception as e:
+            print(f"Error calculating ADX: {e}")
+
         # SMA / EMA
         df['SMA_20'] = ta.sma(df['close'], length=20)
         df['EMA_50'] = ta.ema(df['close'], length=50)
@@ -52,14 +61,31 @@ class FeatureEngineer:
 
         latest = df.iloc[-1]
         
+        # Determine Market Regime
+        # ADX > 25 implies Trend. ADX < 20 implies Range.
+        regime = "NEUTRAL"
+        adx_val = latest.get('ADX_14')
+        if pd.notna(adx_val):
+            if adx_val > 25:
+                # Check trend direction using EMA
+                ema_50 = latest.get('EMA_50')
+                close = latest.get('close')
+                direction = "BULLISH" if (ema_50 and close > ema_50) else "BEARISH"
+                regime = f"TRENDING_{direction}"
+            elif adx_val < 20:
+                regime = "RANGING"
+        
         # Basic Market Data
         context = {
             "timestamp": str(latest['timestamp']),
+            "symbol": "BTC/USDT", # Placeholder, ideally passed in
             "price": latest['close'],
+            "market_regime": regime,
             "indicators": {
                 "RSI": round(latest['RSI'], 2) if pd.notna(latest['RSI']) else None,
                 "MACD": round(latest['MACD_12_26_9'], 2) if 'MACD_12_26_9' in latest and pd.notna(latest['MACD_12_26_9']) else None,
                 "ATR": round(latest['ATR'], 2) if pd.notna(latest['ATR']) else None,
+                "ADX": round(adx_val, 2) if pd.notna(adx_val) else None,
                 "SMA_20": round(latest['SMA_20'], 2) if pd.notna(latest['SMA_20']) else None,
                 "EMA_50": round(latest['EMA_50'], 2) if pd.notna(latest['EMA_50']) else None,
             },

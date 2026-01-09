@@ -21,11 +21,17 @@ class Config:
     EXCHANGE_SECRET = os.getenv("EXCHANGE_SECRET")
 
     # Trading
-    SYMBOL = os.getenv("TRADING_SYMBOL", "BTC/USDT")
+    # Supported Symbols for Multi-Asset Loop
+    SYMBOLS = os.getenv("TRADING_SYMBOLS", "BTC/USDT,ETH/USDT,SOL/USDT").split(",")
+    # Legacy support for single symbol if needed, defaulting to first in list
+    SYMBOL = SYMBOLS[0] 
     TIMEFRAME = os.getenv("TIMEFRAME", "1h")
     INITIAL_CAPITAL = float(os.getenv("INITIAL_CAPITAL", "1000.0"))
     RISK_PER_TRADE = float(os.getenv("RISK_PER_TRADE_PERCENT", "0.01"))
     MAX_LEVERAGE = int(os.getenv("MAX_LEVERAGE", "1"))
+    MAX_TOTAL_EXPOSURE = float(os.getenv("MAX_TOTAL_EXPOSURE", "3.0")) # Max 3x leverage on portfolio
+    CORRELATION_LIMIT = float(os.getenv("CORRELATION_LIMIT", "0.8")) # Max allowed correlation
+    
     PAPER_TRADING = os.getenv("PAPER_TRADING", "True").lower() == "true"
 
     # WebSocket
@@ -33,6 +39,11 @@ class Config:
     WS_RECONNECT_DELAY = os.getenv("WS_RECONNECT_DELAY", "5")
     WS_PING_INTERVAL = os.getenv("WS_PING_INTERVAL", "30")
     ORDER_BOOK_DEPTH = os.getenv("ORDER_BOOK_DEPTH", "10")
+
+    # Alerts
+    TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN", "")
+    TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
+    SLACK_WEBHOOK_URL = os.getenv("SLACK_WEBHOOK_URL", "")
 
     @classmethod
     def validate(cls):

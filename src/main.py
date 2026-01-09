@@ -17,7 +17,8 @@ def main():
         print(f"Configuration Validated.")
         print(f"Mode: {'PAPER TRADING' if Config.PAPER_TRADING else 'LIVE TRADING'}")
         print(f"Exchange: {Config.EXCHANGE_ID}")
-        print(f"Symbol: {Config.SYMBOL}")
+        print(f"Exchange: {Config.EXCHANGE_ID}")
+        print(f"Symbols: {Config.SYMBOLS}")
         print(f"WebSocket: {'ENABLED' if Config.ENABLE_WEBSOCKET else 'DISABLED'}")
         
         # Initialize components
@@ -32,7 +33,7 @@ def main():
         position_manager = PositionManager()
         
         # Updated Executor
-        executor = OrderExecutor(exchange, logger, position_manager)
+        executor = OrderExecutor(exchange, logger, position_manager, risk_manager)
         
         # Initialize WebSocket if enabled
         ws_connector = None
@@ -48,68 +49,78 @@ def main():
         
         print("Bot initialized successfully. Entering main loop...")
         
+        print("Bot initialized successfully. Entering main loop...")
+        
         while True:
             try:
-                print(f"\n--- Cycle Start: {time.strftime('%Y-%m-%d %H:%M:%S')} ---")
+                current_time = time.strftime('%Y-%m-%d %H:%M:%S')
+                print(f"\n--- Cycle Start: {current_time} ---")
                 
-                # 0. Manage Existing Positions (Trailing Stops / Exits)
+                # HEARTBEAT CHECK
+                if Config.ENABLE_WEBSOCKET and ws_connector and not ws_connector.is_connected():
+                    msg = "❌ WebSocket Disconnected! Failing over to REST."
+                    print(msg)
+                    risk_manager.alert_manager.send_alert(msg, level="ERROR")
+                    # Optionally try restart? ws_connector.start()
+
+                # 0. Portfolio Management (Trailing Stops / Exits for ALL symbols)
                 executor.manage_positions()
-                
-                # 1. Fetch Data (WebSocket or REST)
-                use_websocket = ws_connector and ws_connector.is_connected()
-                
-                if use_websocket:
-                    # Get data from WebSocket cache
-                    df = ws_connector.get_cached_ohlcv(limit=100)
-                    order_book = ws_connector.get_cached_order_book()
-                    balance = exchange.fetch_balance()  # Balance still via REST
-                    
-                    # Display WebSocket stats
-                    stats = ws_connector.get_stats()
-                    print(f"[WS] Candles: {stats['candles_cached']}, "
-                          f"Order Book: {stats['order_book_depth']} levels, "
-                          f"Connected: {stats['connected']}")
-                else:
-                    # Fallback to REST API
-                    print("[REST] Fetching data via REST API...")
-                    df = exchange.fetch_ohlcv(limit=100)
-                    order_book = exchange.fetch_order_book()
-                    balance = exchange.fetch_balance()
-                
-                if df.empty:
-                    print("No data fetched. Retrying...")
-                    time.sleep(10)
-                    continue
 
-                # 2. Feature Engineering
-                df = feature_engineer.add_indicators(df)
-                # Save to local store
-                data_store.save_candles(df, Config.SYMBOL, Config.TIMEFRAME)
-                
-                # Prepare Context
-                context = feature_engineer.format_market_context(df, order_book, balance)
-                
-                # 3. AI Analysis
-                print("Asking LLM for analysis...")
-                signal = llm_client.get_trading_signal(context)
-                
-                if not signal:
-                    print("No signal received from LLM.")
-                    time.sleep(10)
-                    continue
+                # 1. Iterate Symbols
+                for symbol in Config.SYMBOLS:
+                    try:
+                        print(f"\n>>> Processing {symbol}...")
+                        
+                        # 2. Fetch Data
+                        use_websocket = ws_connector and ws_connector.is_connected()
+                        # TODO: WebSocket connector currently might handle single symbol. 
+                        # Assuming for now REST fallback for simplicity or multi-sub support.
+                        # For Phase 3 Ops: Prioritize REST loop stability for multi-asset.
+                        
+                        if use_websocket and symbol == Config.SYMBOLS[0]: # Limit WS to first symbol for now if WS not updated
+                            df = ws_connector.get_cached_ohlcv(limit=100)
+                            order_book = ws_connector.get_cached_order_book()
+                            balance = exchange.fetch_balance()
+                        else:
+                            # REST Fallback
+                            df = exchange.fetch_ohlcv(symbol, limit=100)
+                            order_book = exchange.fetch_order_book(symbol)
+                            balance = exchange.fetch_balance() # Cache this?
 
-                print(f"Signal Received: {signal['action'].upper()} (Conf: {signal['confidence']})")
-                
-                # 4. Risk Check
-                is_safe, message = risk_manager.check_trade_risk(signal, 1000) # TODO: Pass actual equity
-                if not is_safe:
-                    print(f"Risk Check Failed: {message}")
-                else:
-                    # 5. Execution
-                    if signal['confidence'] >= 0.7: # Double check confidence threshold
-                        executor.execute_order(signal)
-                    else:
-                        print(f"Confidence too low ({signal['confidence']}). Skipping.")
+                        if df.empty:
+                            print(f"[Warn] No data for {symbol}.")
+                            continue
+
+                        # 3. Features & Analysis
+                        df = feature_engineer.add_indicators(df)
+                        data_store.save_candles(df, symbol, Config.TIMEFRAME)
+                        
+                        context = feature_engineer.format_market_context(df, order_book, balance)
+                        
+                        # 4. AI Signal
+                        signal = llm_client.get_trading_signal(context)
+                        if not signal:
+                            print("No signal generated.")
+                            continue
+                            
+                        signal['symbol'] = symbol # Inject symbol
+                        print(f"Signal for {symbol}: {signal['action'].upper()} (Conf: {signal['confidence']})")
+                        
+                        # 5. Risk & Execution
+                        # Pass TOTAL Equity approximation
+                        total_equity = balance.get('USDT', {}).get('total', 1000)
+                        
+                        is_safe, message = risk_manager.check_trade_risk(signal, total_equity)
+                        if not is_safe:
+                            print(f"Risk Block: {message}")
+                        elif signal['confidence'] >= 0.7:
+                             executor.execute_order(signal)
+                        else:
+                             print(f"Skipping: Low Confidence.")
+                             
+                    except Exception as e:
+                        print(f"Error processing {symbol}: {e}")
+                        risk_manager.alert_manager.send_alert(f"Error processing {symbol}: {e}", level="ERROR")
 
             except Exception as e:
                 print(f"Cycle Error: {e}")

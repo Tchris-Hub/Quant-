@@ -42,7 +42,7 @@ class TradeLogger:
             with open(self.trades_file, 'a', newline='') as f:
                 writer = csv.writer(f)
                 writer.writerow([
-                    datetime.now().isoformat(),
+                    trade_data.get('timestamp', datetime.now().isoformat()),
                     trade_data.get('symbol'),
                     trade_data.get('action'),
                     trade_data.get('price'),

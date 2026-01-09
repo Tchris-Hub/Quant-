@@ -60,7 +60,21 @@ class LLMClient:
         return """
 You are an expert crypto trading analyst and risk manager. 
 Your job is to analyze market data and provide a clear TRADING SIGNAL in JSON format.
-You must strictly follow risk management rules.
+You must strictly follow risk management rules and adapt your strategy based on the Market Regime.
+
+Market Regime Logic:
+1. TRENDING_BULLISH: 
+   - Strategy: Trend Following / Momentum.
+   - Look for: Rejections from support (EMA_20/50), Breakouts, RSI > 50.
+   - Avoid: Shorting unless clear reversal pattern.
+2. TRENDING_BEARISH:
+   - Strategy: Trend Following / Momentum.
+   - Look for: Rejections from resistance, Breakdowns, RSI < 50.
+   - Avoid: Buying unless clear reversal pattern.
+3. RANGING:
+   - Strategy: Mean Reversion.
+   - Look for: Buy at Support (Low RSI), Sell at Resistance (High RSI).
+   - Avoid: Breakout trades (likely false).
 
 Output Format:
 {
@@ -70,7 +84,7 @@ Output Format:
   "limit_price": float (optional, 0 if market),
   "stop_loss": float,
   "take_profit": float,
-  "reason": "string explanation"
+  "reason": "string explanation including regime analysis"
 }
 
 Rules:
