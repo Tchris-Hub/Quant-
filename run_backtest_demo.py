@@ -4,7 +4,7 @@ from src.engine.backtester import Backtester
 def regime_aware_strategy(df):
     """
     Simulates the 'AI Option A' logic:
-    1. Checks Market Regime (Trending vs Ranging) using ADX.
+    1. Checks Market Regime (Trending vs Ranging).
     2. Adapts Strategy accordingly.
     """
     if len(df) < 50:
@@ -12,59 +12,60 @@ def regime_aware_strategy(df):
         
     latest = df.iloc[-1]
     
-    # Safe column access helper
-    def safe_get(col, default=0):
-        if col in latest.index and pd.notna(latest[col]):
-            return latest[col]
-        return default
-    
-    # 1. Regime Detection
-    adx = safe_get('ADX_14', 0)
-    rsi = safe_get('RSI', 50)
-    ema_50 = safe_get('EMA_50', 0)
+    # 1. Indicator Retrieval
+    adx = latest.get('ADX_14', 0)
+    rsi = latest.get('RSI', 50)
+    ema_50 = latest.get('EMA_50', 0)
+    ema_200 = latest.get('EMA_200', 0)
+    atr = latest.get('ATR', latest['close'] * 0.02)
+    macd = latest.get('MACD_12_26_9', 0)
+    macd_signal = latest.get('MACDs_12_26_9', 0)
     close = latest['close']
     
-    # 2. Strategy Logic
-    if adx > 25:
-        # --- TRENDING REGIME (Momentum) ---
-        # Strategy: Buy Dips in Uptrend, Sell Rallies in Downtrend
-        
-        # Bullish Trend
-        if ema_50 > 0 and close > ema_50:
-            # Buy if we are above EMA and RSI is healthy (40-70)
-            if 40 < rsi < 70:
-                 return {
-                    'action': 'buy',
-                    'size_percent': 0.1, 
-                    'stop_loss': close * 0.97, # Tighter stop in trend
-                    'take_profit': close * 1.05,
-                    'reason': f'TRENDING_BULLISH (ADX={adx:.1f}, RSI={rsi:.1f})'
-                }
-        # Bearish Trend
-        elif ema_50 > 0 and close < ema_50:
-            if 30 < rsi < 60:
+    # 2. Regime Classification
+    # Only trade in very strong trends (ADX > 35) or clear ranges
+    is_trending_strong = adx > 35
+    is_bullish = ema_50 > ema_200 if (ema_50 and ema_200) else False
+    
+    # 3. Strategy Logic
+    if is_trending_strong:
+        if is_bullish:
+            # Bullish: Buy deeper pullbacks. Use Limit orders for better fees.
+            if close > ema_50 and 30 < rsi < 45 and macd > macd_signal:
                 return {
+                    'action': 'buy',
+                    'size_percent': 0.1,
+                    'stop_loss': close - (atr * 3.5),
+                    'take_profit': close + (atr * 7.0),
+                    'order_type': 'limit',
+                    'confidence': 0.9,
+                    'reason': f'STRONG_TREND_PULLBACK (ADX={adx:.1f})'
+                }
+            # Exit on extreme overbought
+            elif rsi > 85:
+                 return {
                     'action': 'sell',
                     'size_percent': 1.0,
-                    'reason': f'TRENDING_BEARISH (ADX={adx:.1f}, RSI={rsi:.1f})'
+                    'order_type': 'limit',
+                    'reason': 'TREND_OVERBOUGHT_EXIT'
                 }
-                
-    elif adx < 20:
-        # --- RANGING REGIME (Mean Reversion) ---
-        # Strategy: Buy Support (Low RSI), Sell Resistance (High RSI)
-        if rsi < 30:
+    elif adx < 15: # Narrower range requirement
+        # Strategy: Mean Reversion
+        if rsi < 20: 
              return {
                 'action': 'buy',
-                'size_percent': 0.1,
-                'stop_loss': close * 0.95, # Wider stop for range
-                'take_profit': close * 1.03, # Quick scalp
-                'reason': f'RANGING_OVERSOLD (ADX={adx:.1f}, RSI={rsi:.1f})'
+                'size_percent': 0.05,
+                'stop_loss': close - (atr * 2.0),
+                'take_profit': close + (atr * 4.0),
+                'order_type': 'limit',
+                'reason': f'V_LOW_RSI (RSI={rsi:.1f})'
             }
-        elif rsi > 70:
+        elif rsi > 80:
             return {
                 'action': 'sell',
                 'size_percent': 1.0,
-                'reason': f'RANGING_OVERBOUGHT (ADX={adx:.1f}, RSI={rsi:.1f})'
+                'order_type': 'limit',
+                'reason': f'V_HIGH_RSI (RSI={rsi:.1f})'
             }
             
     return None

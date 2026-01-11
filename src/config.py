@@ -6,10 +6,10 @@ load_dotenv()
 
 class Config:
     # LLM Configuration (supports both Ollama and DeepSeek)
-    LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama")  # "ollama" or "deepseek"
-    LLM_MODEL = os.getenv("LLM_MODEL", "mistral:7b-instruct-v0.3-q4_K_M")
+    LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama")  # "deepseek" or "ollama"
+    LLM_MODEL = os.getenv("LLM_MODEL", "gemma:2b")
     LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://localhost:11434/v1")
-    LLM_API_KEY = os.getenv("LLM_API_KEY", "ollama")  # Ollama doesn't need real key
+    LLM_API_KEY = os.getenv("LLM_API_KEY", "ollama") # Ollama doesn't require a key, but the client needs a placeholder
     
     # Legacy DeepSeek (for backwards compatibility)
     DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY")

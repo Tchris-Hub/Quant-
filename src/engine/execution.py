@@ -63,66 +63,74 @@ class RiskManager:
         except Exception as e:
             print(f"[RiskManager] Error saving state: {e}")
 
-    def _check_daily_reset(self):
+    def _check_daily_reset(self, current_time=None):
         """Reset counters if day has changed."""
-        today = datetime.now().date().isoformat()
+        if current_time:
+            if isinstance(current_time, str):
+                today = current_time.split('T')[0]
+            else:
+                today = current_time.date().isoformat()
+        else:
+            today = datetime.now().date().isoformat()
+
         if today != self.last_reset_date:
-            print(f"[RiskManager] New day detected. Resetting daily loss from {self.current_daily_loss} to 0.")
+            print(f"[RiskManager] New day detected ({today}). Resetting daily loss from {self.current_daily_loss} to 0.")
             self.current_daily_loss = 0.0
             self.last_reset_date = today
             self._save_state()
 
-    def record_loss(self, loss_amount):
+    def record_loss(self, loss_amount, current_time=None):
         """Record a realized loss."""
         if loss_amount > 0:
-            self._check_daily_reset()
+            self._check_daily_reset(current_time)
             self.current_daily_loss += loss_amount
             self._save_state()
-            print(f"[RiskManager] Recorded loss: {loss_amount}. Total Daily Loss: {self.current_daily_loss}")
+            print(f"[RiskManager] Recorded loss: {loss_amount:.2f}. Total Daily Loss: {self.current_daily_loss:.2f}")
 
-    def check_trade_risk(self, signal, equity):
+    def check_trade_risk(self, signal, equity, current_time=None):
         """
         Validate if the trade is within risk parameters.
         """
-        if signal['action'] == 'hold':
+        action = signal.get('action')
+        if action == 'hold':
             return True, "Hold signal"
 
         # 0. Audit Log (Incoming Signal)
         self.audit_logger.log_decision("SIGNAL_RECEIVED", signal)
 
-        # 1. Global Portfolio Exposure Check
-        if self.position_manager:
-            total_exposure = self._calculate_total_exposure()
-            new_exposure = signal.get('size_percent', 0) * signal.get('leverage', 1)
-            if total_exposure + new_exposure > self.max_total_exposure:
-                msg = f"Portfolio exposure {total_exposure+new_exposure:.2f} exceeds limit {self.max_total_exposure}"
-                self.alert_manager.send_alert(msg, level="WARNING")
-                self.audit_logger.log_decision("RISK_BLOCK", {"reason": msg})
-                return False, msg
+        # 1. Global Portfolio Exposure Check (Only for opening/increasing positions)
+        if action == 'buy':
+            if self.position_manager:
+                total_exposure = self._calculate_total_exposure()
+                new_exposure = signal.get('size_percent', 0) * signal.get('leverage', 1)
+                if total_exposure + new_exposure > self.max_total_exposure:
+                    msg = f"Portfolio exposure {total_exposure+new_exposure:.2f} exceeds limit {self.max_total_exposure}"
+                    self.alert_manager.send_alert(msg, level="WARNING")
+                    self.audit_logger.log_decision("RISK_BLOCK", {"reason": msg})
+                    return False, msg
 
-            # 2. Correlation Check
-            target_symbol = signal.get('symbol', Config.SYMBOLS[0])
-            if self._check_correlation_risk(target_symbol): 
-                msg = f"Trade rejected: High correlation with existing positions."
-                self.audit_logger.log_decision("RISK_BLOCK", {"reason": msg})
-                return False, msg
+                # 2. Correlation Check
+                target_symbol = signal.get('symbol', Config.SYMBOLS[0])
+                if self._check_correlation_risk(target_symbol): 
+                    msg = f"Trade rejected: High correlation with existing positions."
+                    self.audit_logger.log_decision("RISK_BLOCK", {"reason": msg})
+                    return False, msg
+            
+            # 3. Check Leverage
+            leverage = signal.get('leverage', 1)
+            if leverage > self.max_leverage:
+                return False, f"Requested leverage {leverage} exceeds max {self.max_leverage}"
 
-        # 3. Check Leverage
-        leverage = signal.get('leverage', 1)
-        if leverage > self.max_leverage:
-            return False, f"Requested leverage {leverage} exceeds max {self.max_leverage}"
+            # 4. Check size / Exposure per symbol
+            size_pct = signal.get('size_percent', 0)
+            exposure = size_pct * leverage
+            if exposure > self.max_exposure_per_symbol:
+                return False, f"Total symbol exposure {exposure:.2f} exceeds limit {self.max_exposure_per_symbol}"
 
-        # 2. Check size / Exposure
-        size_pct = signal.get('size_percent', 0)
-        # Exposure = Size * Leverage
-        exposure = size_pct * leverage
-        if exposure > self.max_exposure_per_symbol:
-            return False, f"Total symbol exposure {exposure:.2f} exceeds limit {self.max_exposure_per_symbol}"
-
-        # 3. Check daily loss
-        self._check_daily_reset()
-        if self.current_daily_loss / equity >= self.daily_loss_limit:
-            return False, f"Daily loss limit reached ({self.current_daily_loss}/{equity})"
+        # 5. Check daily loss (Applies to BUY only, as we want to allow SELL/EXIT even if limit reached)
+        self._check_daily_reset(current_time)
+        if action == 'buy' and self.current_daily_loss / max(equity, 1) >= self.daily_loss_limit:
+            return False, f"Daily loss limit reached ({self.current_daily_loss:.2f}/{equity:.2f})"
 
         return True, "Risk check passed"
 
@@ -172,7 +180,7 @@ class OrderExecutor:
         # Professional Fee Structure
         self.maker_fee = 0.0002 # 0.02%
         self.taker_fee = 0.001  # 0.10%
-        self.protection_band_pct = 0.05 # 5% Max deviation (relaxed for backtesting)
+        self.protection_band_pct = 0.10 # 10% Max deviation (relaxed for backtesting)
         self.sim_time = None
 
     def set_simulation_params(self, price=None, balance=None, order_book=None, maker_fee=None, taker_fee=None, sim_time=None):
@@ -231,6 +239,9 @@ class OrderExecutor:
         action = signal['action']
         symbol = signal.get('symbol', Config.SYMBOLS[0]) # Default to first valid symbol
         
+        if action == 'hold':
+            return 0.0
+
         # Risk Parity Sizing (Volatility Adjustment)
         volatility = signal.get('volatility') # e.g., ATR or StdDev
         if volatility and volatility > 0:
@@ -246,8 +257,6 @@ class OrderExecutor:
         # 1. Check if we already have a position
         current_position = self.position_manager.get_position(symbol)
         
-        if action == 'hold':
-            return
 
         if action == 'buy' and current_position:
             print(f"Skipping BUY: Position already open for {symbol}")
@@ -255,6 +264,12 @@ class OrderExecutor:
         
         elif action == 'sell' and not current_position:
             print(f"Skipping SELL: No open position for {symbol}")
+            return
+
+        # 1.5 Risk Check
+        risk_passed, risk_msg = self.risk_manager.check_trade_risk(signal, self.balance_override or Config.INITIAL_CAPITAL, current_time=self.sim_time)
+        if not risk_passed:
+            print(f"[Executor] Risk Check Failed: {risk_msg}")
             return
 
         size_pct = signal.get('size_percent', 1.0)
@@ -332,6 +347,8 @@ class OrderExecutor:
             self.risk_manager.audit_logger.log_decision("TRADE_EXECUTED", {"time": str(self.sim_time), "symbol": symbol, "action": "buy", "price": execution_price, "amount": amount_coin})
             self.risk_manager.alert_manager.send_trade_alert(symbol, "buy", execution_price, amount_coin)
             
+            return - (amount_coin * execution_price + fee) # Total Cash Spent
+
         elif action == 'sell':
             closed_pos = self.position_manager.close_position(symbol)
             if closed_pos:
@@ -347,11 +364,15 @@ class OrderExecutor:
                     'strategy': closed_pos.get('strategy', 'default')
                 })
                 if pnl < 0:
-                     self.risk_manager.record_loss(abs(pnl))
+                     self.risk_manager.record_loss(abs(pnl), current_time=self.sim_time)
                 
                 # Audit & Alert
                 self.risk_manager.audit_logger.log_decision("TRADE_EXECUTED", {"symbol": symbol, "action": "sell", "price": execution_price, "pnl": pnl})
                 self.risk_manager.alert_manager.send_trade_alert(symbol, "sell", execution_price, amount_coin, pnl=pnl)
+                
+                return (amount_coin * execution_price - fee) # Total Cash Received
+        
+        return 0.0
 
     def _execute_paper(self, action, symbol, amount, price):
         pass # Logging handled in execute_order
@@ -386,7 +407,11 @@ class OrderExecutor:
                 
         if remaining_amount > 0:
             # If we eat the whole book, the price spikes/crashes (synthetic penalty)
-            avg_price = total_cost / (amount_coin - remaining_amount)
-            return avg_price * 1.05 if action == 'buy' else avg_price * 0.95
+            filled_amount = amount_coin - remaining_amount
+            if filled_amount > 0:
+                avg_price = total_cost / filled_amount
+                return avg_price * 1.05 if action == 'buy' else avg_price * 0.95
+            else:
+                return current_price * 1.05 if action == 'buy' else current_price * 0.95
             
         return total_cost / amount_coin

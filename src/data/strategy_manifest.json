@@ -1,0 +1,41 @@
+[
+  {
+    "id": "rsi_mean_reversion_basic",
+    "name": "RSI Mean Reversion (Basic)",
+    "regime_tags": ["ranging", "neutral"],
+    "trigger_conditions": "RSI_14 > 70 OR RSI_14 < 30",
+    "logic_description": "Classic mean reversion. If RSI is overbought (>70), we expect a pullback (Short). If RSI is oversold (<30), we expect a bounce (Long). Best used when the market is NOT in a strong trend (ADX < 25 or EMA flat).",
+    "risk_profile": "medium",
+    "timeframe": "1h",
+    "examples": [
+      "Market is ranging (ADX=15). RSI hits 75. ACTION: SELL. REASON: Overbought in range.",
+      "Market is trending hard up (ADX=45). RSI hits 75. ACTION: HOLD. REASON: RSI can stay overbought in strong trends."
+    ]
+  },
+  {
+    "id": "trend_following_ema_crossover",
+    "name": "EMA Trend Following",
+    "regime_tags": ["trending_bullish", "trending_bearish"],
+    "trigger_conditions": "golden_cross (SMA_20 > EMA_50) OR death_cross (SMA_20 < EMA_50)",
+    "logic_description": "Follow the trend. If fast MA crosses above slow MA, Buy. If fast MA crosses below, Sell. Requires strong trend strength (ADX > 25).",
+    "risk_profile": "low_medium",
+    "timeframe": "4h",
+    "examples": [
+      "Price > EMA_200. SMA_20 crosses above EMA_50. ADX=30. ACTION: BUY. REASON: Trend confirmation.",
+      "Price chopping around EMA_200. Cross happens. ADX=12. ACTION: HOLD. REASON: Whipsaw danger in low trend environment."
+    ]
+  },
+  {
+    "id": "volatility_breakout_bb",
+    "name": "Bollinger Band Breakout",
+    "regime_tags": ["high_volatility", "breakout"],
+    "trigger_conditions": "Close > UpperBB OR Close < LowerBB",
+    "logic_description": "Momentum entry. If price closes outside the bands with expanding band width, it indicates a volatility breakout. Enter in direction of breakout.",
+    "risk_profile": "high",
+    "timeframe": "15m",
+    "examples": [
+      "Bands squeezing (low volatility), then price surges above Upper Band with high volume. ACTION: BUY. REASON: Volatility expansion breakout.",
+      "Price is just drifting outside bands with low volume. ACTION: HOLD. REASON: Likely false breakout."
+    ]
+  }
+]

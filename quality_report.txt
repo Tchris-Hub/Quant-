@@ -1,0 +1,15 @@
+📊 Generating Value-Add Analysis Report...
+
+========================================
+Metric               | Baseline   | AI (Ollama)
+----------------------------------------
+Total Net Profit     | $0.00      | $0.00     
+Win Rate             | 0.0      % | 0.0      %
+Trade Count          | 0          | 0         
+========================================
+
+🧠 AI Reasoning Insights:
+- Total AI-Intercepted Decisions: 0
+- AI Filters applied: 0 (Trades avoided due to AI caution)
+
+⚖️ RESULT: Neutral performance difference.

@@ -12,18 +12,30 @@ class FeatureEngineer:
         """
         if df.empty:
             return df
+            
+        # 0. Clean potential duplicates from source file
+        cols_to_drop = ['RSI', 'ATR', 'SMA_20', 'EMA_50', 'EMA_200', 'ADX_14', 'DMP_14', 'DMN_14']
+        macd_cols = ['MACD_12_26_9', 'MACDh_12_26_9', 'MACDs_12_26_9']
+        bb_cols = ['BBL_5_2.0_2.0', 'BBM_5_2.0_2.0', 'BBU_5_2.0_2.0', 'BBB_5_2.0_2.0', 'BBP_5_2.0_2.0']
+        
+        existing = df.columns.tolist()
+        to_remove = [c for c in cols_to_drop + macd_cols + bb_cols if c in existing]
+        if to_remove:
+            df = df.drop(columns=to_remove)
 
-        # Ensure we have enough data
+        # 1. Calculate Indicators
         # RSI
         df['RSI'] = ta.rsi(df['close'], length=14)
         
         # MACD
         macd = ta.macd(df['close'])
-        df = pd.concat([df, macd], axis=1)
+        if macd is not None:
+            df = pd.concat([df, macd], axis=1)
         
         # Bollinger Bands
         bbands = ta.bbands(df['close'])
-        df = pd.concat([df, bbands], axis=1)
+        if bbands is not None:
+            df = pd.concat([df, bbands], axis=1)
         
         # ATR
         df['ATR'] = ta.atr(df['high'], df['low'], df['close'])
@@ -33,13 +45,13 @@ class FeatureEngineer:
             adx = ta.adx(df['high'], df['low'], df['close'])
             if adx is not None and not adx.empty:
                 df = pd.concat([df, adx], axis=1)
-                # pandas_ta usually returns ADX_14, DMP_14, DMN_14
         except Exception as e:
             print(f"Error calculating ADX: {e}")
 
         # SMA / EMA
         df['SMA_20'] = ta.sma(df['close'], length=20)
         df['EMA_50'] = ta.ema(df['close'], length=50)
+        df['EMA_200'] = ta.ema(df['close'], length=200)
         
         return df
 
@@ -48,7 +60,11 @@ class FeatureEngineer:
         Convert DataFrame to JSON-serializable format.
         Converts pandas Timestamp objects to strings.
         """
-        candles = df[['timestamp', 'open', 'high', 'low', 'close', 'volume']].copy()
+        temp_df = df.copy()
+        if temp_df.index.name == 'timestamp':
+            temp_df = temp_df.reset_index()
+            
+        candles = temp_df[['timestamp', 'open', 'high', 'low', 'close', 'volume']].copy()
         candles['timestamp'] = candles['timestamp'].astype(str)
         return candles.to_dict(orient='records')
     
@@ -76,8 +92,10 @@ class FeatureEngineer:
                 regime = "RANGING"
         
         # Basic Market Data
+        timestamp_val = latest.name if df.index.name == 'timestamp' else latest.get('timestamp')
+        
         context = {
-            "timestamp": str(latest['timestamp']),
+            "timestamp": str(timestamp_val),
             "symbol": "BTC/USDT", # Placeholder, ideally passed in
             "price": latest['close'],
             "market_regime": regime,

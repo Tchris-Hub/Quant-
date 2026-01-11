@@ -125,6 +125,27 @@ Provide your trading decision in JSON.
             print(f"Failed to decode JSON from LLM: {content[:200]}...")
             return None
 
-
-# Backwards compatibility alias
-DeepSeekClient = LLMClient
+    def get_expert_decision(self, system_prompt: str, user_prompt: str):
+        """
+        Sends custom prompts to the LLM and returns the raw content.
+        Validation and parsing happen in the PromptManager.
+        """
+        try:
+            kwargs = {
+                "model": self.model,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                "temperature": 0.0,
+            }
+            
+            if self.provider == "deepseek":
+                kwargs["response_format"] = {"type": "json_object"}
+            
+            response = self.client.chat.completions.create(**kwargs)
+            return response.choices[0].message.content
+            
+        except Exception as e:
+            print(f"Error in get_expert_decision: {e}")
+            return None

@@ -46,7 +46,7 @@ def import_from_url(url, symbol, timeframe):
         'high': 'high', 'High': 'high',
         'low': 'low', 'Low': 'low',
         'close': 'close', 'Close': 'close',
-        'Volume': 'volume', 'Volume BTC': 'volume', 'Volume ETH': 'volume', 'vol': 'volume'
+        'Volume': 'volume', 'Volume BTC': 'volume', 'Volume ETH': 'volume', 'Volume SOL': 'volume', 'Volume USDT': 'volume_usdt', 'vol': 'volume'
     }
     
     df.rename(columns=rename_map, inplace=True)

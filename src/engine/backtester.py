@@ -80,9 +80,15 @@ class Backtester:
         executor.paper_trading = True
         executor.set_simulation_params(balance=self.equity)
 
+        # 1.5 Pre-calculate Indicators (Phase 4 Speedup)
+        print("[Backtester] Pre-calculating technical indicators...")
+        for symbol in self.symbols:
+            if symbol in dfs:
+                dfs[symbol] = self.feature_engineer.add_indicators(dfs[symbol])
+
         # Simulation Loop (by Timestamp)
         for i, timestamp in enumerate(common_index):
-            if i < 50: continue # Warmup
+            if i < 200: continue # Warmup (increased to 200 for EMA_200)
 
             current_prices = {} # Track prices for equity calc
 
@@ -95,28 +101,19 @@ class Backtester:
                 if symbol not in dfs: continue
                 
                 df = dfs[symbol]
-                # Slicing is expensive, optimization: use pre-calculated features or integer indexing if aligned
-                # For safety/clarity, we'll index by label (timestamp)
-                # Ensure we have enough history for lookback
                 
-                # Anti-Lookahead: visible data up to this timestamp
-                # Note: This is slow in pandas. Optimally we'd maintain a rolling window.
-                # For MVP demo, we'll try integer location if index is sorted (usually is)
-                # Simpler: Get row by timestamp
                 try:
+                    # loc = df.index.get_loc(timestamp) # Slow in big DataFrames
+                    # current_candle = df.iloc[loc]
+                    # Direct access by timestamp is usually faster if indexed
                     current_candle = df.loc[timestamp]
                 except KeyError:
-                    continue # Should not happen with intersection
+                    continue 
                 
-                 # 1. Feature Engineering (On the fly or Pre-calc? Pre-calc is better but 'features.py' does whole DF)
-                 # Let's assume we pre-calculate indicators for the whole DF before loop to speed up 100x
-                 # TODO: Move add_indicators outside loop for speed in Phase 4
-                 
-                # For now, simplistic approach: Slice window
-                # Finding integer location
+                # Signal Window (visible data up to this timestamp)
+                # Optimization: Slice pre-calculated indicators
                 loc = df.index.get_loc(timestamp)
-                window = df.iloc[max(0, loc-50):loc+1].copy()
-                window = self.feature_engineer.add_indicators(window)
+                window = df.iloc[max(0, loc-50):loc+1]
                 
                 current_price = current_candle['close']
                 current_prices[symbol] = current_price
@@ -131,28 +128,26 @@ class Backtester:
                 # 4. Apply Funding
                 if apply_funding:
                     mark_price = self.position_manager.get_mark_price(current_price)
-                    time_idx = getattr(current_candle, 'name', datetime.now()) # Name is index (timestamp) usually
-                    # Pass mark price? PositionManager calculates it internally or we pass it?
-                    # The updated `apply_funding_fees` takes `mark_price`.
                     fee = self.position_manager.apply_funding_fees(symbol, mark_price)
                     self.equity -= fee
 
                 # 5. Signal Generation
                 if test_strategy:
                     # Inject Latency?
-                    if self.latency_ms > 0 and i % 10 == 0: # Don't sleep every candle/symbol, too slow
-                         time.sleep(self.latency_ms / 100000) 
+                    if self.latency_ms > 0 and i % 10 == 0: 
+                         time.sleep(self.latency_ms / 1000000) # Reduced sleep for faster testing
 
-                    # We pass the window with indicators
                     signal = test_strategy(window)
                     if signal:
-                        signal['symbol'] = symbol # Ensure signal knows its symbol
+                        signal['symbol'] = symbol 
                         # Volatility for Risk Parity
                         if 'ATR' in window.columns:
                             signal['volatility'] = window['ATR'].iloc[-1] / current_price
                         
-                        order_type = 'market' if signal.get('confidence', 0.5) > 0.7 else 'limit'
-                        executor.execute_order(signal, order_type=order_type)
+                        order_type = signal.get('order_type', 'market')
+                        balance_change = executor.execute_order(signal, order_type=order_type)
+                        if balance_change:
+                             self.equity += balance_change
 
             # 6. Update Portfolio Equity (Sum of all assets)
             self._update_equity(current_prices)
@@ -172,17 +167,21 @@ class Backtester:
         tp = position.get('take_profit')
         liq = position.get('liquidation_price')
         
-        executor.set_simulation_params(price=candle['low']) # Conservative assumption for fills?
-        
         if sl and candle['low'] <= sl:
-            executor.set_simulation_params(price=sl)
-            executor.execute_order({'action': 'sell', 'size_percent': 1.0, 'reason': 'STOP_LOSS_HIT', 'symbol': symbol})
+            book = self._generate_synthetic_book(sl)
+            executor.set_simulation_params(price=sl, order_book=book)
+            change = executor.execute_order({'action': 'sell', 'size_percent': 1.0, 'reason': 'STOP_LOSS_HIT', 'symbol': symbol})
+            if change: self.equity += change
         elif tp and candle['high'] >= tp:
-            executor.set_simulation_params(price=tp)
-            executor.execute_order({'action': 'sell', 'size_percent': 1.0, 'reason': 'TAKE_PROFIT_HIT', 'symbol': symbol})
+            book = self._generate_synthetic_book(tp)
+            executor.set_simulation_params(price=tp, order_book=book)
+            change = executor.execute_order({'action': 'sell', 'size_percent': 1.0, 'reason': 'TAKE_PROFIT_HIT', 'symbol': symbol})
+            if change: self.equity += change
         elif liq and candle['low'] <= liq:
-            executor.set_simulation_params(price=liq)
-            executor.execute_order({'action': 'sell', 'size_percent': 1.0, 'reason': 'LIQUIDATION_HIT', 'symbol': symbol})
+            book = self._generate_synthetic_book(liq)
+            executor.set_simulation_params(price=liq, order_book=book)
+            change = executor.execute_order({'action': 'sell', 'size_percent': 1.0, 'reason': 'LIQUIDATION_HIT', 'symbol': symbol})
+            if change: self.equity += change
 
     def _update_equity(self, current_prices):
         """
